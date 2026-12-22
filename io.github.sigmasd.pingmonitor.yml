@@ -1,10 +1,15 @@
 app-id: io.github.sigmasd.pingmonitor
 
-runtime: org.gnome.Platform
-runtime-version: '50'
-sdk: org.gnome.Sdk
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
 
-command: run.sh
+command: pingmonitor
+separate-locales: false
 
 finish-args:
   - --share=network
@@ -12,11 +17,12 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc
-  # gtk4 wants to access gpu
   - --device=dri
+
 cleanup:
-  - ./include
+  - /include
   - /share/man
+
 modules:
   - name: iputils
     buildsystem: meson
@@ -31,6 +37,7 @@ modules:
           project-id: 1395
           url-template: https://github.com/iputils/iputils/releases/download/20250605/iputils-$version.tar.gz
 
+  # `ip monitor`: notices a VPN's new routes
   - name: iproute2
     buildsystem: autotools
     make-install-args:
@@ -39,8 +46,8 @@ modules:
       - CONFDIR=${FLATPAK_DEST}/etc/iproute2
     sources:
       - type: archive
-        url: https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.2.0.tar.xz
-        sha256: 4c2fa124c2cf0afd7ca34d1eeacba6ba048a56f6374e2aab93dafbdbd4eea9c0
+        url: https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.3.0.tar.xz
+        sha256: 5c1789d290bba048a6135ed1ab81b0402dd0fb528d1f1421765c42b1fc3d6289
         x-checker-data:
           type: anitya
           project-id: 1392
@@ -49,67 +56,51 @@ modules:
   - name: pingmonitor
     buildsystem: simple
     build-options:
+      append-path: /usr/lib/sdk/node24/bin
       env:
-        DENO_DIR: deno_dir
-        DENORT_BIN: denort
+        XDG_CACHE_HOME: /run/build/pingmonitor/flatpak-node/cache
+        # the pnpm below, not one fetched to match package.json
+        pnpm_config_pm_on_fail: ignore
+        CI: 'true'
     build-commands:
-      - ./deno compile --no-check --cached-only --vendor -o pingmon -A --include src/frontend/
-        --include src/backend  src/webview/main.ts
-
-      - install -Dm755 pingmon /app/bin/pingmon
-      - install -Dm755 run.sh /app/bin/run.sh
-      - install -D libwebview.*.so -t /app/bin/
-
-      - install -Dm644 distro/io.github.sigmasd.pingmonitor.desktop -t /app/share/applications/
-      - install -Dm644 distro/io.github.sigmasd.pingmonitor.svg -t /app/share/icons/hicolor/scalable/apps/
-      - install -Dm644 distro/io.github.sigmasd.pingmonitor.metainfo.xml -t /app/share/metainfo/
-
+      - chmod +x pnpm-bin/pnpm
+      - pnpm-bin/pnpm install --offline --frozen-lockfile --trust-lockfile
+      # the page, then the main process, each bundled with what it uses
+      - node_modules/.bin/vp build
+      - node_modules/.bin/vp pack
+      # Electron with the app inside; its program renamed, as a packaged app's is
+      - mkdir -p /app/lib/pingmonitor
+      - unzip -q flatpak-node/cache/electron/electron-v*-linux-*.zip -d /app/lib/pingmonitor
+      - mv /app/lib/pingmonitor/electron /app/lib/pingmonitor/pingmonitor
+      - rm /app/lib/pingmonitor/resources/default_app.asar
+      - install -Dm644 app/icon.png -t /app/lib/pingmonitor/resources/app/app/
+      - cp -r --parents app/ui/dist dist/app /app/lib/pingmonitor/resources/app/
+      - rm /app/lib/pingmonitor/resources/app/dist/app/android.mjs
+      # the window belongs to the Flatpak's menu entry
+      - sed "s/pingmonitor\.desktop/${FLATPAK_ID}.desktop/" package.json > /app/lib/pingmonitor/resources/app/package.json
+      - install -Dm755 pingmonitor.sh /app/bin/pingmonitor
+      - install -Dm644 distro/${FLATPAK_ID}.desktop -t /app/share/applications/
+      - install -Dm644 distro/${FLATPAK_ID}.svg -t /app/share/icons/hicolor/scalable/apps/
+      - install -Dm644 distro/${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
     sources:
-      # app
+      - type: git
+        url: https://github.com/sigmaSd/pingmonitor.git
+        tag: v0.10.0
+        commit: dc12cd1eae6edeabdb0ca350229aaf599199d8fe
+      # everything pnpm-lock.yaml names, and Electron (flatpak-node-generator)
+      - generated-sources.json
       - type: archive
-        url: https://github.com/sigmaSd/pingmonitor/archive/refs/tags/0.9.7.tar.gz
-        sha256: 0e6e6fbaf7e2999233739de5aba3a3f65c9837867583190da104127365a0e28f
-
-    # deno
+        url: https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.29.0.tgz
+        sha256: 55813b04f78ed8baf7ab572cf998ab7707399a1a64cf53accb231455108d05e9
+        dest: pnpm-bin
+        only-arches: [x86_64]
       - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.6.5/deno-x86_64-unknown-linux-gnu.zip
-        sha256: e0f109b9ae6d828512bdbfc0524779ea42d7c117efd351860589c07506803436
-        only-arches:
-          - x86_64
-      - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.6.5/denort-x86_64-unknown-linux-gnu.zip
-        sha256: 57f7988bd58151fa24874bbbdb67e5406de8d89c98211ad8a98f7fe494bdce73
-        only-arches:
-          - x86_64
-      - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.6.5/deno-aarch64-unknown-linux-gnu.zip
-        sha256: 6613f3ccfc7e36d91b1a856d0a3d3a6d1286d09a9f0d775f99e50706e0ebc81d
-        only-arches:
-          - aarch64
-      - type: archive
-        url: https://github.com/denoland/deno/releases/download/v2.6.5/denort-aarch64-unknown-linux-gnu.zip
-        sha256: dcfde47afa64c699f0a5328140e0dfc9c6a71ca49bd4b78d3e312ec7a03f7477
-        only-arches:
-          - aarch64
-
-      # libwebview ffi library
-      - type: file
-        url: https://github.com/webview/webview_deno/releases/download/0.9.0/libwebview.x86_64.so
-        sha256: 5a66b75e14e9360d5c24ba53574e5ed5b1b476843623721aae8fc47a15a69a42
-        only-arches:
-          - x86_64
-      - type: file
-        url: https://github.com/webview/webview_deno/releases/download/0.9.0/libwebview.aarch64.so
-        sha256: e9ee12c1fe6f0c587c37cca827586bf5c202fd7e04afcd01b780c993878d132a
-        only-arches:
-          - aarch64
-
-      # run script
+        url: https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.29.0.tgz
+        sha256: a392d3421b185f5c4eb08b19a6e80db6be94152da546136fa90581878efb6943
+        dest: pnpm-bin
+        only-arches: [aarch64]
       - type: script
-        dest-filename: run.sh
+        dest-filename: pingmonitor.sh
         commands:
-          # https://discourse.gnome.org/t/how-to-fix-evolution-not-starting-after-update/25389
-          - WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 PLUGIN_URL=/app/bin exec pingmon
-            "$@"
-
-      - deno-sources.json
+          - export TMPDIR="$XDG_RUNTIME_DIR/app/$FLATPAK_ID"
+          - exec zypak-wrapper /app/lib/pingmonitor/pingmonitor "$@"
